@@ -1,0 +1,64 @@
+name: Build CalamityVault .tmod
+
+on:
+  workflow_dispatch:
+    inputs:
+      tml_version:
+        description: "Versi tModLoader di HP kamu (lihat pojok kiri bawah menu utama), contoh v2026.12.1.3. Kosongkan = versi stable terbaru"
+        required: false
+        default: "v2026.01.3.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Download tModLoader
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TML_VERSION: ${{ inputs.tml_version }}
+        run: |
+          TAG="$(echo "$TML_VERSION" | tr -d '[:space:]')"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view -R tModLoader/tModLoader --json tagName -q .tagName)
+          fi
+          case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
+          # tag GitHub memakai bulan 2 digit: 2026.1.3.2 -> v2026.01.3.2
+          TAG=$(echo "$TAG" | sed -E 's/^v([0-9]{4})\.([0-9])\./v\1.0\2./')
+          echo "Memakai tModLoader $TAG"
+          mkdir -p tml
+          gh release download "$TAG" -R tModLoader/tModLoader -p tModLoader.zip -D tml
+          cd tml && unzip -q tModLoader.zip && rm tModLoader.zip
+          ls
+
+      - name: Siapkan ModSources
+        run: |
+          mkdir -p ModSources save
+          unzip -q -o CalamityVault.zip -d ModSources
+          printf '<Project ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">\n  <Import Project="%s/tml/tMLMod.targets" />\n</Project>\n' "$GITHUB_WORKSPACE" > ModSources/tModLoader.targets
+          ls ModSources/CalamityVault
+
+      - name: Build mod
+        run: |
+          dotnet build ModSources/CalamityVault/CalamityVault.csproj -c Release \
+            "-p:ExtraBuildModFlags=-tmlsavedirectory $GITHUB_WORKSPACE/save"
+
+      - name: Kumpulkan file .tmod
+        run: |
+          mkdir -p out
+          find "$GITHUB_WORKSPACE/save" "$HOME/.local/share/Terraria" -name "CalamityVault.tmod" -exec cp {} out/ \; 2>/dev/null || true
+          ls -la out
+          test -f out/CalamityVault.tmod
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CalamityVault-tmod
+          path: out/CalamityVault.tmod
+          if-no-files-found: error
